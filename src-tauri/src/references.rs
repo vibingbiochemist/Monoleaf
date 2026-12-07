@@ -85,11 +85,44 @@ pub fn references_from_biblatex(text: &str) -> References {
     read_biblatex(text, true).summaries()
 }
 
+const MAX_BRACE_DEPTH: usize = 100;
+
+/// The deepest nesting of `{` in `text`, an escaped `\{` or `\}` not counted.
+fn brace_depth(text: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
 /// The `.bib` file's entries in full, see references_from_biblatex.
 pub fn read_biblatex(text: &str, english_document: bool) -> Read {
     // A byte-order mark is no whitespace: left in, it hides the first entry
     // from the cut at every `@`.
     let text = text.trim_start_matches('\u{feff}');
+    // The biblatex parser recurses once per brace level and slows down with
+    // depth: a hostile file nesting thousands deep overflows the stack (which
+    // ends the app) or stalls it. Real files stay in single digits.
+    if brace_depth(text) > MAX_BRACE_DEPTH {
+        return Read {
+            references: Vec::new(),
+            warnings: vec![format!(
+                "braces nested more than {MAX_BRACE_DEPTH} deep, file not read"
+            )],
+        };
+    }
     let text = &mark_backslashes(&brace_quoted_values(text));
     let text = &mark_following_arguments(&join_command_arguments(text));
     if let Ok(entries) = biblatex_csl::entries(text) {
@@ -1092,6 +1125,27 @@ mod tests {
         assert!(references_from_csl_yaml("- id: [\n")
             .unwrap_err()
             .contains("line"));
+    }
+
+    #[test]
+    fn a_bib_file_nested_too_deep_is_refused_quickly() {
+        let nested = |n: usize| {
+            let deep = r"\uppercase{".repeat(n) + "x" + &"}".repeat(n);
+            format!("@article{{a, title = {{{deep}}}, year = {{2020}}}}\n")
+        };
+        // Deep enough to overflow the parser's stack or stall it for minutes.
+        let started = std::time::Instant::now();
+        let read = read_biblatex(&nested(50_000), true);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(read.references.is_empty());
+        assert!(
+            read.warnings[0].contains("nested more than"),
+            "{:?}",
+            read.warnings
+        );
+        // Ordinary nesting reads as before.
+        assert_eq!(read_biblatex(&nested(5), true).references.len(), 1);
+        assert_eq!(brace_depth(r"{a \{ b {c}}"), 2);
     }
 
     #[test]
