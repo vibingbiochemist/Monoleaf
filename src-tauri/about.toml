@@ -27,4 +27,8 @@ accepted = [
     # also silence it — but a scoping config that quietly stops covering a target
     # under-discloses, and over-disclosing one licence costs nothing.
     "CDLA-Permissive-2.0",
+    # Not listed on purpose: CC-BY-SA-3.0. It covers only *data* hayagriva
+    # embeds (the CSL styles and locales, shipped unmodified), no crate declares
+    # it, and accepting it here would let a crate whose code is CC BY-SA pass.
+    # Its attribution is written by hand in about.hbs.
 ]

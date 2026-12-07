@@ -57,6 +57,43 @@ export function serializeDocument(state: EditorState): string {
 }
 
 /**
+ * The edit turning the serialized document `current` into `updated`, limited
+ * to the lines that differ, so the cursor and anything anchored in unchanged
+ * text keep their place. Worked out by lines, because the editor counts each
+ * break as one position however many characters `nl` has.
+ */
+export function changedRange(
+  current: string,
+  updated: string,
+  nl: string,
+): { from: number; to: number; insert: string } {
+  const a = current.split(nl);
+  const b = updated.split(nl);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  )
+    tail++;
+  // Editor position where line `i` (0-based) starts.
+  const lineStart = (i: number) =>
+    a.slice(0, i).reduce((at, line) => at + line.length + 1, 0);
+  // From the end of the last equal line at the top to the start of the first
+  // equal line at the bottom, the breaks in between included.
+  const from = head === 0 ? 0 : lineStart(head) - 1;
+  const to = tail === 0 ? lineStart(a.length) - 1 : lineStart(a.length - tail);
+  const insert = [
+    ...(head > 0 ? [""] : []),
+    ...b.slice(head, b.length - tail),
+    ...(tail > 0 ? [""] : []),
+  ].join(nl);
+  return { from, to, insert };
+}
+
+/**
  * `text` with every line break in it (LF, CRLF or a lone CR) rewritten as the
  * document's own separator.
  *
