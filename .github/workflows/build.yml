@@ -117,6 +117,13 @@ jobs:
           grep -a -q 'hayagriva-0' "$binary"
           ! grep -a -q 'quick-xml-0\.38' "$binary"
 
+      # The gate runs the Rust tests on ubuntu only, but paths behave differently
+      # on Windows (`/x` and `C:x` are not absolute there) and most users are on
+      # it. In release mode, so the dependencies built above are reused.
+      - name: Rust tests on Windows
+        if: startsWith(matrix.platform, 'windows')
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: monoleaf-${{ matrix.platform }}
