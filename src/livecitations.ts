@@ -10,6 +10,7 @@
  * widget, after what the block holds, as the export places it.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { syntaxTree } from "@codemirror/language";
 import {
   EditorState,
   RangeSetBuilder,
@@ -127,6 +128,10 @@ interface RefsBlock {
 /** Every closed refs block outside code, in document order. */
 function findRefsBlocks(state: EditorState): RefsBlock[] {
   const blocks: RefsBlock[] = [];
+  // Without references in the header a refs block is a plain div, and most
+  // documents have none: no scan on every keystroke.
+  const top = state.doc.sliceString(0, 1 << 16);
+  if (!namesReferences(FRONT_MATTER_RE.exec(top)?.[0] ?? "")) return blocks;
   for (let n = 1; n <= state.doc.lines; n++) {
     const line = state.doc.line(n);
     if (!refsOpen(line.text)) continue;
@@ -282,6 +287,8 @@ class LiveCitations {
   /** Set once the view shows another document or is gone: an answer still
    * on its way belongs to the old one. */
   private destroyed = false;
+  /** The note numbers of a note style, until the citations or answers change. */
+  private numbers: Map<number, number> | null = null;
 
   constructor(
     private readonly view: EditorView,
@@ -305,20 +312,28 @@ class LiveCitations {
             text === null ? null : { text, note: notes?.[i] ?? null },
           );
           this.remember();
+          this.numbers = null;
           answered = true;
         } else if (effect.is(refreshLiveCitations)) {
           this.answeredKey = "";
+          this.numbers = null;
           this.schedule();
         }
       }
     }
-    if (update.docChanged) {
+    // The parser works through a long document in the background: code it
+    // reaches later is only then known as code, and holds no citation.
+    const treeChanged =
+      syntaxTree(update.startState) !== syntaxTree(update.state);
+    if (update.docChanged || treeChanged) {
       this.found = collect(update.state);
       this.currentKey = this.keyOf(update.state);
+      this.numbers = null;
       this.schedule();
     }
     if (
       answered ||
+      treeChanged ||
       update.docChanged ||
       update.viewportChanged ||
       update.selectionSet
@@ -412,7 +427,8 @@ class LiveCitations {
       atomic: boolean;
     }[] = [];
     const answers = this.found.map((_, index) => this.textFor(index));
-    const numbers = noteNumbers(state, this.found, answers);
+    // A full scan of the text: not on every cursor move.
+    const numbers = (this.numbers ??= noteNumbers(state, this.found, answers));
     this.found.forEach((f, index) => {
       if (!visible(f.from, f.to)) return;
       if (cursorOnLine(state, f.from, f.to)) return;
@@ -528,7 +544,7 @@ const referenceList = StateField.define<{
     for (const effect of tr.effects) {
       if (effect.is(rendered)) list = effect.value.result;
     }
-    if (tr.docChanged) {
+    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) {
       blocks = findRefsBlocks(tr.state);
       keys = blockLists(tr.state, blocks);
       suppressed = listSuppressed(tr.state);

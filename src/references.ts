@@ -126,13 +126,15 @@ export function describeSources(refs: References): SourceLine[] {
     warnings: [],
   }));
   for (const warning of refs.warnings) {
-    const name = warning.slice(0, warning.indexOf(": "));
+    // "refs.bib: not found"; a warning without a file name is whole.
+    const at = warning.indexOf(": ");
+    const name = at <= 0 ? "other" : warning.slice(0, at);
     let line = lines.find((l) => l.name === name);
     if (line === undefined) {
-      line = { name: name || "other", summary: "", warnings: [] };
+      line = { name, summary: "", warnings: [] };
       lines.push(line);
     }
-    line.warnings.push(warning.slice(name.length + 2));
+    line.warnings.push(at === -1 ? warning : warning.slice(at + 2));
   }
   for (const line of lines) {
     if (line.summary === "0 entries" && line.warnings.length > 0)

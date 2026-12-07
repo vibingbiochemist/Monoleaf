@@ -588,3 +588,13 @@ describe("segmentLists", () => {
     expect(segmentLists(events, true).map(keys)).toEqual(["a", "a", "all"]);
   });
 });
+
+describe("a long line with many citations", () => {
+  it("is parsed in linear time", () => {
+    // Each `@` used to search the whole text before it for `@{`.
+    const line = "see @doe2020 and ".repeat(50_000);
+    const started = performance.now();
+    expect(findCitations(line)).toHaveLength(50_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});

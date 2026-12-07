@@ -46,6 +46,7 @@ import {
   type EditorWidth,
 } from "./editorwidth";
 import {
+  changedRange,
   createDocumentState,
   documentLineBreakInput,
   insertedLength,
@@ -1312,14 +1313,25 @@ async function fillCatalogue() {
   }
 }
 
+/** Selects `value`, adding it as an option when the list lacks it: the header
+ * may name a style or language the list does not show (`lang: de`, a style's
+ * long name), and saving the dialog must not quietly replace it. */
+function selectValue(select: HTMLSelectElement, value: string) {
+  if (value !== "" && ![...select.options].some((o) => o.value === value)) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.append(option);
+  }
+  select.value = value;
+}
+
 async function openReferencesDialog() {
   await fillCatalogue();
   const header = frontMatter(serializeDocument(view.state));
   const { setup, hasReferences } = setupFromHeader(header);
-  refsFields.style.value = setup.style;
-  if (refsFields.style.value !== setup.style)
-    refsFields.style.value = DEFAULT_STYLE;
-  refsFields.lang.value = setup.lang;
+  selectValue(refsFields.style, setup.style || DEFAULT_STYLE);
+  selectValue(refsFields.lang, setup.lang);
   refsFields.files.value = setup.bibliography;
   refsFields.inline.checked = false;
   // A header that holds a list keeps it; the dialog adds, never replaces.
@@ -1389,7 +1401,7 @@ async function applyReferencesSetup(setup: CitationSetup) {
   }
   if (updated !== current) {
     view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: updated },
+      changes: changedRange(current, updated, nl),
       userEvent: "input.references",
     });
   }
@@ -3032,12 +3044,16 @@ async function saveFile(
     // counts as saved.
     const upToDate = view.state.doc.eq(written);
     autosaveErrorShown = false;
+    const moved = currentPath !== path;
     currentPath = path;
     setCurrentDocumentPath(path);
     // Save As moves the watch to the new file, and the bibliography paths
     // are relative to it.
     syncFileWatch();
     syncReferencesNow();
+    // Relative `bibliography:` paths may only now resolve, or resolve to
+    // other files: the live view's citations were rendered for the old path.
+    if (moved) view.dispatch({ effects: refreshLiveCitations.of(null) });
     // A document saved for the first time (or saved-as to a new directory)
     // can turn previously unresolvable relative image references into
     // resolvable ones. Same reconfigure toggleRemoteImages uses: an image

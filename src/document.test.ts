@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EditorView } from "@codemirror/view";
 import {
+  changedRange,
   createDocumentState,
   documentLineBreakInput,
   serializeDocument,
@@ -102,5 +103,44 @@ describe("outside text takes the document's line breaks", () => {
     const filters = state.facet(EditorView.clipboardInputFilter);
     const filtered = filters.reduce((t, f) => f(t, state), pasted);
     expect(filtered).toBe("one\r\ntwo\r\nthree\r\nfour");
+  });
+});
+
+describe("changedRange edits only the lines that differ", () => {
+  // Each turns the document's lines into new ones, joined with its own break.
+  const edits: Record<string, (lines: string[]) => string[]> = {
+    "a header added on top": (l) => ["---", "csl: apa", "---", "", ...l],
+    "the first line changed": (l) => ["changed", ...l.slice(1)],
+    "the first line removed": (l) => l.slice(1),
+    "a line added at the end": (l) => [...l, "added"],
+    "the last line removed": (l) => l.slice(0, -1),
+    "a line inserted in the middle": (l) => [
+      ...l.slice(0, 1),
+      "new",
+      ...l.slice(1),
+    ],
+    "everything replaced": () => ["all", "new"],
+  };
+  for (const [name, text] of Object.entries(fixtures)) {
+    for (const [edit, change] of Object.entries(edits)) {
+      it(`${name}: ${edit}`, () => {
+        const state = createDocumentState(text);
+        const nl = state.lineBreak;
+        const current = serializeDocument(state);
+        const updated = change(current.split(nl)).join(nl);
+        if (updated === current) return;
+        const range = changedRange(current, updated, nl);
+        const after = state.update({ changes: range }).state;
+        expect(serializeDocument(after)).toBe(updated);
+      });
+    }
+  }
+
+  it("leaves the body untouched when only the header changes", () => {
+    const state = createDocumentState("---\r\ncsl: apa\r\n---\r\n\r\nBody\r\n");
+    const current = serializeDocument(state);
+    const updated = current.replace("csl: apa", "csl: ieee");
+    const range = changedRange(current, updated, state.lineBreak);
+    expect(range.to).toBeLessThanOrEqual(state.doc.line(3).from);
   });
 });

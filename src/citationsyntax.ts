@@ -48,11 +48,14 @@ function opensKey(text: string, at: number): boolean {
   return at === 0 || !(WORD_CHAR.test(text[at - 1]) || escaped(text, at));
 }
 
+const MAX_BRACED_KEY = 1000;
+
 /** The `}` that balances the `{` at `open`, or -1: pandoc reads no braced
  * key across a space or without its closing brace. */
 function closingBrace(text: string, open: number): number {
   let depth = 0;
-  for (let i = open; i < text.length && !/\s/.test(text[i]); i++) {
+  const end = Math.min(text.length, open + MAX_BRACED_KEY);
+  for (let i = open; i < end && !/\s/.test(text[i]); i++) {
     if (text[i] === "{") {
       depth++;
     } else if (text[i] === "}" && --depth === 0) {
@@ -71,7 +74,18 @@ function closingBrace(text: string, open: number): number {
  * counts as no letter and ends the key; pandoc keeps it in the key.
  */
 export function citationAt(text: string, pos: number): Citation | null {
-  const brace = text.lastIndexOf("@{", pos - 1) + 1;
+  // The `{` of the nearest `@{` before `pos`. A braced key holds no space,
+  // so the search stops at one: lastIndexOf over the whole text, for every
+  // `@` of a long line, made the parse quadratic.
+  let brace = 0;
+  // shortcut: a braced key longer than MAX_BRACED_KEY is not found; no real key comes close.
+  const stop = Math.max(0, pos - MAX_BRACED_KEY);
+  for (let i = pos - 1; i >= stop && !/\s/.test(text[i]); i--) {
+    if (text[i] === "@" && text[i + 1] === "{") {
+      brace = i + 1;
+      break;
+    }
+  }
   const close = brace === 0 ? -1 : closingBrace(text, brace);
   if (close !== -1 && brace <= pos && pos <= close + 1) {
     if (!opensKey(text, brace - 1)) {
