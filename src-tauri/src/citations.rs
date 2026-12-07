@@ -586,12 +586,20 @@ fn escaped_child(child: &ElemChild) -> ElemChild {
             display: elem.display,
             meta: elem.meta.clone(),
         }),
-        ElemChild::Link { text, url } => ElemChild::Link {
+        // A reference file is untrusted: only a web address becomes a link,
+        // anything else (`javascript:`, `file:`) stays as its text.
+        ElemChild::Link { text, url } if is_web_address(url) => ElemChild::Link {
             text: formatted(text),
             url: escape_html(url),
         },
+        ElemChild::Link { text, .. } => rich_text(text),
         other => other.clone(),
     }
+}
+
+fn is_web_address(url: &str) -> bool {
+    let url = url.trim_start().to_ascii_lowercase();
+    url.starts_with("https://") || url.starts_with("http://")
 }
 
 /// The four characters HTML gives a meaning, in text and in an attribute.
@@ -1511,6 +1519,21 @@ mod tests {
         let out = render(&references, &style, &LocaleCode::en_us(), &[cite(&["web"])]);
         let entry = &out.bibliography[0].html;
         assert!(entry.contains(">https://x.org/?a=1&amp;b=2</a>"), "{entry}");
+    }
+
+    #[test]
+    fn a_link_that_is_no_web_address_stays_text() {
+        let references = read_csl_yaml(
+            "references:\n- id: web\n  type: webpage\n  title: Page\n  \
+             URL: \"javascript:alert(1)\"\n  issued: 2020\n",
+        )
+        .unwrap()
+        .references;
+        let style = style_named(Some("apa")).unwrap();
+        let out = render(&references, &style, &LocaleCode::en_us(), &[cite(&["web"])]);
+        let entry = &out.bibliography[0].html;
+        assert!(!entry.contains("<a"), "{entry}");
+        assert!(entry.contains("javascript:alert(1)"), "{entry}");
     }
 
     #[test]

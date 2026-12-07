@@ -499,15 +499,24 @@ pub fn bibliography_paths(front_matter: &str) -> Result<Vec<String>, String> {
     let Yaml::Mapping(map) = document else {
         return Ok(Vec::new());
     };
-    Ok(match map.get("bibliography") {
+    let mut paths: Vec<String> = match map.get("bibliography") {
         Some(Yaml::String(path)) => vec![path.clone()],
         Some(Yaml::Sequence(list)) => list
             .iter()
             .filter_map(|path| path.as_str().map(str::to_string))
             .collect(),
         _ => Vec::new(),
-    })
+    };
+    // Each path is read and watched on every header change: a repeated one
+    // adds nothing, and a header listing thousands would stall the app.
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
+    paths.truncate(MAX_BIBLIOGRAPHY_FILES);
+    Ok(paths)
 }
+
+/// The most `bibliography:` files a document reads; the rest are ignored.
+pub const MAX_BIBLIOGRAPHY_FILES: usize = 20;
 
 /// The reference file formats, by extension.
 const REFERENCE_EXTS: &[&str] = &["bib", "json", "yaml", "yml"];
@@ -518,10 +527,11 @@ const REFERENCE_EXTS: &[&str] = &["bib", "json", "yaml", "yml"];
 /// anything, so an absolute path, `..`, and a web address are refused.
 pub fn bibliography_file(document_dir: &Path, path: &str) -> Result<PathBuf, String> {
     let relative = Path::new(path);
-    let escapes = relative.is_absolute()
-        || relative
-            .components()
-            .any(|part| part == Component::ParentDir);
+    // Only names: on Windows `/etc/x.bib`, `\x.bib` and `C:x.bib` are not
+    // "absolute" to Rust, but they have a root or a drive and leave the folder.
+    let escapes = !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
     if escapes || path.contains("://") {
         return Err(format!(
             "{path}: only a file in the document's folder is read"
@@ -537,6 +547,35 @@ pub fn bibliography_file(document_dir: &Path, path: &str) -> Result<PathBuf, Str
     Ok(document_dir.join(relative))
 }
 
+/// A `bibliography:` file as reading and watching may touch it: the path rules
+/// of `bibliography_file`, no network path, no link on the way that points at
+/// one (resolving it would make the system contact that host), and a folder
+/// that, where it exists, resolves to the document's folder or below.
+pub fn located_bibliography_file(
+    document_dir: &Path,
+    path: &str,
+    allow_network: bool,
+) -> Result<PathBuf, String> {
+    let file = bibliography_file(document_dir, path)?;
+    crate::validate_path(&file.to_string_lossy(), allow_network)?;
+    let mut at = document_dir.to_path_buf();
+    for part in Path::new(path).components() {
+        at.push(part);
+        if let Ok(target) = fs::read_link(&at) {
+            crate::validate_path(&target.to_string_lossy(), allow_network)
+                .map_err(|e| format!("{path}: {e}"))?;
+        }
+    }
+    if let (Some(parent), Ok(root)) = (file.parent(), fs::canonicalize(document_dir)) {
+        if fs::canonicalize(parent).is_ok_and(|folder| !folder.starts_with(&root)) {
+            return Err(format!(
+                "{path}: only a file in the document's folder is read"
+            ));
+        }
+    }
+    Ok(file)
+}
+
 /// The largest reference file that is read. A library export of thousands of
 /// entries is a few megabytes; the whole file is held in memory while read.
 const BIBLIOGRAPHY_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -549,15 +588,7 @@ pub fn read_bibliography(
     allow_network: bool,
     english_document: bool,
 ) -> Result<Read, String> {
-    let file = bibliography_file(document_dir, path)?;
-    let file_str = file.to_string_lossy();
-    crate::validate_path(&file_str, allow_network)?;
-    // A link may point at a network share, and resolving it would make the
-    // system contact that host; the link's target is checked first.
-    if let Ok(target) = fs::read_link(&file) {
-        crate::validate_path(&target.to_string_lossy(), allow_network)
-            .map_err(|e| format!("{path}: {e}"))?;
-    }
+    let file = located_bibliography_file(document_dir, path, allow_network)?;
     // A link inside the folder can still lead out of it; the resolved path
     // has to stay below the resolved folder.
     let resolved = fs::canonicalize(&file).map_err(|e| match e.kind() {
@@ -570,6 +601,41 @@ pub fn read_bibliography(
             "{path}: only a file in the document's folder is read"
         ));
     }
+    // A named pipe or a device would block the read forever.
+    let meta = fs::metadata(&resolved).map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path}: not a file"));
+    }
+    // Every pause in typing renders the citations, for the live view and for
+    // the page count: a large library is parsed once per version, not each time.
+    let stamp = (resolved, english_document, meta.modified().ok(), meta.len());
+    if let Some(read) = PARSED
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&stamp).cloned())
+    {
+        return Ok(read);
+    }
+    let read = parse_bibliography(&file, path, english_document)?;
+    if let Ok(mut cache) = PARSED.lock() {
+        // shortcut: dropped whole when full, not least-recently-used; a document names at most MAX_BIBLIOGRAPHY_FILES.
+        if cache.len() >= 4 * MAX_BIBLIOGRAPHY_FILES {
+            cache.clear();
+        }
+        cache.insert(stamp, read.clone());
+    }
+    Ok(read)
+}
+
+/// A reference file's version: where it resolves, whether the document is
+/// English (which changes how a .bib title is cased), and its time and size.
+type Stamp = (PathBuf, bool, Option<std::time::SystemTime>, u64);
+
+static PARSED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Stamp, Read>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn parse_bibliography(file: &Path, path: &str, english_document: bool) -> Result<Read, String> {
+    let file_str = file.to_string_lossy();
     let bytes = crate::read_capped(&file_str, BIBLIOGRAPHY_MAX_BYTES)
         .map_err(|e| format!("{path}: {e}"))?
         .ok_or_else(|| format!("{path}: larger than {} MB", BIBLIOGRAPHY_MAX_BYTES >> 20))?;
@@ -1041,6 +1107,17 @@ mod tests {
         assert_eq!(bibliography_paths(""), Ok(vec![]));
         assert_eq!(bibliography_paths("- not a header\n"), Ok(vec![]));
         assert!(bibliography_paths("bibliography: [\n").is_err());
+        let repeated = "bibliography: [a.bib, a.bib, b.bib]\n";
+        assert_eq!(
+            bibliography_paths(repeated),
+            Ok(vec!["a.bib".to_string(), "b.bib".to_string()])
+        );
+        let list: Vec<String> = (0..1000).map(|n| format!("- r{n}.bib")).collect();
+        let long = format!("bibliography:\n{}\n", list.join("\n"));
+        assert_eq!(
+            bibliography_paths(&long).unwrap().len(),
+            MAX_BIBLIOGRAPHY_FILES
+        );
     }
 
     #[test]
@@ -1062,6 +1139,18 @@ mod tests {
             .unwrap_err()
             .ends_with("not a .bib, .json, .yaml or .yml file"));
         assert!(file("refs").is_err());
+        assert!(file("./refs.bib").is_ok());
+        // Rust's is_absolute() says no to these on Windows, but each has a
+        // root or a drive and leaves the folder.
+        #[cfg(windows)]
+        for path in [
+            r"\Users\x\a.bib",
+            r"C:x.bib",
+            r"C:\x.bib",
+            r"\\server\share\x.bib",
+        ] {
+            assert!(file(path).unwrap_err().ends_with(outside), "{path}");
+        }
     }
 
     #[test]
@@ -1085,7 +1174,17 @@ mod tests {
         assert_eq!(summary("lib/refs.bib").len(), 3);
         assert_eq!(summary("refs.json")[0].title, "From JSON");
         assert_eq!(summary("refs.yml")[0].key, "y");
+        // A file read before is parsed again once it changes.
+        fs::write(
+            dir.join("refs.json"),
+            r#"[{"id": "j", "title": "Edited JSON"}]"#,
+        )
+        .unwrap();
+        assert_eq!(summary("refs.json")[0].title, "Edited JSON");
         assert_eq!(read("missing.bib").unwrap_err(), "missing.bib: not found");
+        // A folder named like a reference file is no file to read.
+        fs::create_dir_all(dir.join("folder.bib")).unwrap();
+        assert_eq!(read("folder.bib").unwrap_err(), "folder.bib: not a file");
         #[cfg(unix)]
         {
             // A link that leads out of the folder is refused like `..`.
@@ -1094,6 +1193,14 @@ mod tests {
             std::os::unix::fs::symlink(&outside, dir.join("link.bib")).unwrap();
             assert!(read("link.bib").unwrap_err().ends_with("folder is read"));
             let _ = fs::remove_file(outside);
+            // So is a linked folder, for reading and for watching alike.
+            let elsewhere = dir.with_extension("elsewhere");
+            fs::create_dir_all(&elsewhere).unwrap();
+            fs::write(elsewhere.join("x.bib"), SAMPLE).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join("out")).unwrap();
+            assert!(read("out/x.bib").unwrap_err().ends_with("folder is read"));
+            assert!(located_bibliography_file(&dir, "out/x.bib", false).is_err());
+            let _ = fs::remove_dir_all(elsewhere);
             // A link to a share is refused before the system resolves it.
             std::os::unix::fs::symlink(r"\\server\share\x.bib", dir.join("share.bib")).unwrap();
             assert_eq!(

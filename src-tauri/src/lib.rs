@@ -678,13 +678,13 @@ fn watch_references(
         .and_then(std::path::Path::parent);
     let mut watches = Vec::new();
     for path in references::bibliography_paths(&front_matter).unwrap_or_default() {
-        let Some(file) = dir.and_then(|dir| references::bibliography_file(dir, &path).ok()) else {
+        let allow_network = ALLOW_NETWORK_PATHS.load(Ordering::Relaxed);
+        let Some(file) = dir
+            .and_then(|dir| references::located_bibliography_file(dir, &path, allow_network).ok())
+        else {
             continue;
         };
         let file = file.to_string_lossy().into_owned();
-        if validate_path(&file, ALLOW_NETWORK_PATHS.load(Ordering::Relaxed)).is_err() {
-            continue;
-        }
         let app = window.app_handle().clone();
         let target = label.clone();
         let watch = filewatch::start(&file, move |kind| {

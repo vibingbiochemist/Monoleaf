@@ -1295,6 +1295,18 @@ fn plain(chunks: ChunksRef) -> String {
 /// symbol or nothing, with the space after it, an HTML reference its
 /// character, an HTML or XML tag nothing, a formula between "$" as written.
 fn unlatex(raw: &str) -> String {
+    unlatex_nested(raw, 0)
+}
+
+/// How deep commands may nest before their arguments are kept as written. Each
+/// level is one more call, so a hostile file nesting thousands deep would
+/// overflow the stack and end the app; real titles stay far below this.
+const MAX_NESTING: usize = 32;
+
+fn unlatex_nested(raw: &str, depth: usize) -> String {
+    if depth >= MAX_NESTING {
+        return raw.trim().to_string();
+    }
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let mut closers = Vec::new();
@@ -1330,14 +1342,14 @@ fn unlatex(raw: &str) -> String {
                     .find(|(command, ..)| *command == name);
                 if let Some(&(_, second, quoted)) = two {
                     if chars.next_if_eq(&'{').is_some() {
-                        out.push_str(&kept_argument(&mut chars, second, quoted));
+                        out.push_str(&kept_argument(&mut chars, second, quoted, depth));
                         continue;
                     }
                 }
                 let case = CASE_COMMANDS.iter().find(|(command, _)| *command == name);
                 if let Some(&(_, upper)) = case {
                     if chars.next_if_eq(&'{').is_some() {
-                        let text = unlatex(&argument(&mut chars, '{', '}'));
+                        let text = unlatex_nested(&argument(&mut chars, '{', '}'), depth + 1);
                         out.push_str(&if upper {
                             text.to_uppercase()
                         } else {
@@ -1408,13 +1420,14 @@ fn kept_argument(
     chars: &mut std::iter::Peekable<std::str::Chars>,
     second: bool,
     quoted: bool,
+    depth: usize,
 ) -> String {
     let first = argument(chars, '{', '}');
     let following = match chars.next_if_eq(&ARGUMENT_START) {
         Some(_) => argument(chars, ARGUMENT_START, ARGUMENT_END),
         None => String::new(),
     };
-    let kept = unlatex(if second { &following } else { &first });
+    let kept = unlatex_nested(if second { &following } else { &first }, depth + 1);
     if quoted {
         format!("\u{201c}{kept}\u{201d}")
     } else {
@@ -1504,6 +1517,17 @@ fn markup_tag(chars: &mut std::iter::Peekable<std::str::Chars>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeply_nested_commands_end_in_text_not_a_stack_overflow() {
+        // A hostile .bib nesting this deep used to overflow the stack, which
+        // ends the whole app; real titles are far below the limit.
+        for command in [r"\uppercase{", r"\texorpdfstring{"] {
+            let deep = command.repeat(100_000) + "x" + &"}".repeat(100_000);
+            assert!(!unlatex(&deep).is_empty());
+        }
+        assert_eq!(unlatex(r"\uppercase{\uppercase{ab}}"), "AB");
+    }
 
     fn item(bib: &str) -> Item {
         let bibliography = biblatex::Bibliography::parse(bib).unwrap();
