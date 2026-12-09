@@ -49,5 +49,5 @@ yaml_serde = "0.10.7"
 # its bindings fail to compile (windows_core::imp::IMarshal is Windows-only) —
 # breaking CI on the Linux runner.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Globalization", "Win32_System_Com"] }
+windows = { version = "0.101.0", features = ["Win32_Globalization", "Win32_System_Com"] }
 
