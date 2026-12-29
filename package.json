@@ -36,7 +36,12 @@
     "test:e2e": "node --test --test-timeout=120000 \"e2e/**/*.test.mjs\""
   },
   "overrides": {
-    "katex": "$katex"
+    "katex": "$katex",
+    "license-checker-rseidelsohn": {
+      "glob": "^14.0.9",
+      "minimatch": "^11.0.31",
+      "tar": "^8.2.3"
+    }
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
