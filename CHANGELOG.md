@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-29
+
+### Added
+
+- **Citations and reference lists.** Write `[@key]` as in Pandoc, and
+  Monoleaf shows the finished citation in the live view and prints it in the
+  PDF and HTML exports, with the reference list at the end or wherever you
+  put a `::: {#refs}` block. The Markdown keeps the plain Pandoc text, so the
+  same file still builds with Pandoc. References come from a list in the
+  document's header (`references:`) or from files named under
+  `bibliography:` (`.bib`, CSL JSON or CSL YAML) in the document's folder.
+- **A References dialog sets it up for you.** Choose the citation style (APA,
+  IEEE, Chicago, Vancouver, Nature and many more are built in), the
+  language, the reference files and the title of the list. A new document
+  can start from an example.
+- **Typing `@` suggests your references** with authors, year and title, and
+  resting the mouse on a key shows which work it is. The status bar counts
+  the loaded references; its panel lists where they came from and what could
+  not be read. Changes to a reference file are picked up on their own.
+- **Editor width setting.** With Page layout off, the text can now be
+  Standard, Wide or Full window, which gives wide tables room to keep their
+  cells on one line. The setting changes neither the file nor the PDF.
+
+### Fixed
+
+- **Saving Document properties no longer deletes header fields Monoleaf does
+  not know.** Fields for other tools, such as Pandoc's `bibliography`, `csl`
+  or `lang`, were removed from the file on every save. Now only the fields
+  you changed are rewritten and every other line stays exactly as it was.
+- **Authors or keywords written as a list are no longer replaced.** Document
+  properties showed such a field as empty and saving overwrote it with the
+  default. It now shows the real values, read-only, and leaves them alone.
+- **Document details stored in Monoleaf's hidden comment are found again when
+  the file also has a header for another tool.** They read as empty, and
+  saving deleted that header.
+- **Images sized in percent look the same in the editor as in the PDF.** A
+  small picture set to "Full width" stayed small in the editor while the PDF
+  stretched it across the page.
+- **Changes made by other programs are less likely to be missed.** When the
+  system reports that it lost track of file changes, Monoleaf now checks the
+  open document again.
+
+### Security
+
+- **Updated components with known vulnerabilities.** This covers the
+  libraries that clean and render Markdown (DOMPurify, markdown-it,
+  highlight.js) and those used to check for and install updates. Several of
+  the fixes stop a specially made document from freezing the editor.
+  Tauri moves to 2.13.1.
+
 ## [1.3.3] - 2026-10-16
 
 ### Security
