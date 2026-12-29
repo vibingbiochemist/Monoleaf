@@ -8766,7 +8766,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License
 
 Used by:
-- zbus 5.19.1
+- zbus 5.19.2
 - zbus_macros 5.19.2
 - zbus_names 4.3.4
 - zvariant 5.15.2
