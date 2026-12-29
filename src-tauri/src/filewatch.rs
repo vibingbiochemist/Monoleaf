@@ -9,7 +9,7 @@
 //! event, but it cannot make different bytes look the same.
 
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
+use notify_debouncer_mini::{new_debouncer, DebounceEventResult, DebouncedEventBatch, Debouncer};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -102,6 +102,24 @@ where
     })
 }
 
+/// [`classify`] for what the debouncer delivers.
+///
+/// Anything but a list of events means some were missed, so the target may be
+/// among them. Reporting it costs nothing if it is not: the frontend compares
+/// contents.
+fn classify_batch(
+    target: &Path,
+    batch: &DebouncedEventBatch,
+    exists_now: bool,
+) -> Option<ChangeKind> {
+    match batch {
+        DebouncedEventBatch::Events(events) => {
+            classify(target, events.iter().map(|e| e.path.as_path()), exists_now)
+        }
+        _ => classify(target, [target], exists_now),
+    }
+}
+
 /// The directory to watch for `target`.
 ///
 /// The parent, never the file itself. On Linux a watch on a file follows its
@@ -137,21 +155,22 @@ where
     let dir = watch_dir(&target)?.to_path_buf();
     let handler_target = target.clone();
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
+        // A rescan skips the debounce, so wait here or a save in progress could
+        // look like a removal. This is the debouncer's own thread; events queue.
+        if matches!(result, Ok(DebouncedEventBatch::Rescan)) {
+            std::thread::sleep(DEBOUNCE);
+        }
         let exists = handler_target.exists();
         match result {
-            Ok(events) => {
-                if let Some(kind) = classify(
-                    &handler_target,
-                    events.iter().map(|e| e.path.as_path()),
-                    exists,
-                ) {
+            Ok(batch) => {
+                if let Some(kind) = classify_batch(&handler_target, &batch, exists) {
                     on_change(kind);
                 }
             }
-            // The backend failed rather than reporting a change: on Windows this
-            // is what deleting or renaming the *watched directory* looks like.
-            // The file is then gone too, and saying so is the one thing the
-            // frontend can act on. Any other error is unactionable, so silent.
+            // The backend failed rather than reporting a change, for example
+            // because the drive went away. If the file is gone too, saying so is
+            // the one thing the frontend can act on. Any other error is
+            // unactionable, so silent.
             Err(_) if !exists => on_change(ChangeKind::Removed),
             Err(_) => {}
         }
@@ -228,6 +247,7 @@ impl ReferenceWatches {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
     use std::path::PathBuf;
     use std::sync::mpsc;
 
@@ -301,6 +321,24 @@ mod tests {
         assert_eq!(classify(target, [tmp.as_path()], true), None);
         assert_eq!(classify(target, [sibling.as_path()], false), None);
         assert_eq!(classify(target, std::iter::empty(), true), None);
+    }
+
+    #[test]
+    fn missed_events_count_as_a_change_to_the_target() {
+        let target = Path::new("/docs/notes.md");
+        let rescan = DebouncedEventBatch::Rescan;
+        assert_eq!(
+            classify_batch(target, &rescan, true),
+            Some(ChangeKind::Changed)
+        );
+        assert_eq!(
+            classify_batch(target, &rescan, false),
+            Some(ChangeKind::Removed)
+        );
+        // An ordinary batch is still filtered by file name.
+        let sibling = DebouncedEvent::new("/docs/other.md".into(), DebouncedEventKind::Any);
+        let batch = DebouncedEventBatch::Events(vec![sibling]);
+        assert_eq!(classify_batch(target, &batch, true), None);
     }
 
     #[test]

@@ -727,7 +727,7 @@ fn series(entry: &Entry, english: bool) -> Option<String> {
 /// last digit 1, 2 and 3, except in 11, 12 and 13; "th" otherwise.
 fn ordinal(number: &str) -> String {
     let suffix = match number.as_bytes() {
-        [.., b'1', b'1' | b'2' | b'3'] => "th",
+        [.., b'1', b'1'..=b'3'] => "th",
         [.., b'1'] => "st",
         [.., b'2'] => "nd",
         [.., b'3'] => "rd",
